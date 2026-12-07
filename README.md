@@ -59,6 +59,9 @@ seconds and loads the guest page through it.
 On any machine, `Sauron --selftest=report.json` checks that the screen can be
 read, that the outline appears without covering the area, and that the picker
 is see-through. It writes numbers, not pictures. The screen dims for a second.
+`Sauron --smoke=report.json` starts everything a normal launch starts, out of
+sight and with throwaway settings, and reports whether the interface came up;
+run it against a packaged build to prove the package is whole.
 
 ## Build the Windows installer
 
