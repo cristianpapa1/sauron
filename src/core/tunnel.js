@@ -25,6 +25,8 @@ class Tunnel {
     this.status = 'off'; // off | missing | downloading | starting | on | failed
     this.url = null;
     this.error = null;
+    // However Sauron ends, the link must not outlive it.
+    process.once('exit', () => { if (this.proc) this.proc.kill(); });
   }
 
   find() {
@@ -72,7 +74,13 @@ class Tunnel {
       }
     }
     this.set('starting');
-    const proc = spawn(bin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    // A config file already on this computer (from other tunnels its owner runs)
+    // would be picked up and answer every request with 404, so Sauron brings
+    // its own empty one.
+    fs.mkdirSync(this.binDir, { recursive: true });
+    const config = path.join(this.binDir, 'sauron-tunnel.yml');
+    fs.writeFileSync(config, '');
+    const proc = spawn(bin, ['tunnel', '--no-autoupdate', '--config', config, '--url', `http://127.0.0.1:${port}`], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
     let seen = '';
     const watch = (chunk) => {
