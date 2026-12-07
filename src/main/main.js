@@ -16,8 +16,10 @@ const argOf = (name) => {
   return hit ? hit.slice(name.length + 3) : null;
 };
 const selftestOut = argOf('selftest');
+const smokeOut = argOf('smoke');
 
 if (process.env.SAURON_USERDATA) app.setPath('userData', process.env.SAURON_USERDATA);
+if (smokeOut) app.setPath('userData', path.join(app.getPath('temp'), `sauron-smoke-${process.pid}`));
 app.setAppUserModelId('app.sauron.desktop');
 
 let store = null;
@@ -101,26 +103,35 @@ function showFrame(r = region) {
   if (!r) return;
   const display = displayOf(r);
   if (!display) return;
-  // Four thin strips cut out of one window, so nothing ever lies over the
-  // watched area itself. They sit just outside it and stay out of the picture,
-  // except where the area touches the edge of the screen and they must move in.
+  // An outline one step outside the watched area, so it stays out of the
+  // picture, except where the area touches the edge of the screen and the
+  // outline has to move in to remain visible.
+  //
+  // It is a see-through window that lets every click pass. Windows will not
+  // allow windows as thin as the outline (it enforces a minimum size), so
+  // four separate strips are not an option there; and on Linux a display with
+  // no compositor cannot do see-through, so there the window is also cut down
+  // to the outline's shape. `--selftest` checks the result on the real screen.
   const t = 3;
+  const pad = t + 1;
   const b = display.bounds;
-  const left = Math.max(b.x, b.x + r.x - t);
-  const top = Math.max(b.y, b.y + r.y - t);
-  const right = Math.min(b.x + b.width, b.x + r.x + r.width + t);
-  const bottom = Math.min(b.y + b.height, b.y + r.y + r.height + t);
+  const left = Math.max(b.x, b.x + r.x - pad);
+  const top = Math.max(b.y, b.y + r.y - pad);
+  const right = Math.min(b.x + b.width, b.x + r.x + r.width + pad);
+  const bottom = Math.min(b.y + b.height, b.y + r.y + r.height + pad);
   const bounds = { x: left, y: top, width: right - left, height: bottom - top };
   const w = new BrowserWindow({
     ...bounds,
     frame: false,
+    transparent: true,
     focusable: false,
     resizable: false,
+    minimizable: false,
+    maximizable: false,
     skipTaskbar: true,
     hasShadow: false,
     alwaysOnTop: true,
     show: false,
-    backgroundColor: '#ff8a1f',
     webPreferences: { sandbox: true, contextIsolation: true },
   });
   frameWin = w;
@@ -130,12 +141,14 @@ function showFrame(r = region) {
   w.once('ready-to-show', () => {
     if (w.isDestroyed()) return;
     w.setBounds(bounds);
-    w.setShape([
-      { x: 0, y: 0, width: bounds.width, height: t },
-      { x: 0, y: bounds.height - t, width: bounds.width, height: t },
-      { x: 0, y: t, width: t, height: bounds.height - 2 * t },
-      { x: bounds.width - t, y: t, width: t, height: bounds.height - 2 * t },
-    ]);
+    if (process.platform === 'linux') {
+      w.setShape([
+        { x: 0, y: 0, width: bounds.width, height: t },
+        { x: 0, y: bounds.height - t, width: bounds.width, height: t },
+        { x: 0, y: t, width: t, height: bounds.height - 2 * t },
+        { x: bounds.width - t, y: t, width: t, height: bounds.height - 2 * t },
+      ]);
+    }
     w.showInactive();
     markPaused();
   });
@@ -327,14 +340,26 @@ async function selftest(outFile) {
     report.ok = !!(whole && part && part.w === report.part.expected.w && part.h === report.part.expected.h);
 
     const box = { displayId: d.id, x: Math.round(d.size.width / 2) - 150, y: Math.round(d.size.height / 2) - 100, width: 300, height: 200 };
-    const strip = { displayId: d.id, x: box.x - 3, y: box.y + 60, width: 3, height: 80 };
+    const strip = { displayId: d.id, x: box.x - 4, y: box.y + 60, width: 3, height: 80 };
+    const edge = { displayId: d.id, x: box.x, y: box.y + 60, width: 4, height: 80 };
     const before = await average(box);
+    const edgeBefore = await average(edge);
     showFrame(box);
-    await wait(1200);
+    await wait(1500);
     const stripColour = await average(strip);
     const inside = await average(box);
+    const edgeAfter = await average(edge);
     hideFrame();
-    report.border = { strip: stripColour, isEmber: far(stripColour, [255, 138, 31]) < 45, insideBefore: before, insideAfter: inside, insideUntouched: far(before, inside) < 14 };
+    report.border = {
+      strip: stripColour,
+      isEmber: far(stripColour, [255, 138, 31]) < 45,
+      insideBefore: before,
+      insideAfter: inside,
+      insideUntouched: far(before, inside) < 14,
+      edgeBefore,
+      edgeAfter,
+      edgeUntouched: far(edgeBefore, edgeAfter) < 14,
+    };
 
     await wait(300);
     const clear = await average(box);
@@ -351,6 +376,45 @@ async function selftest(outFile) {
     report.error = String((err && err.stack) || err);
   }
   fs.writeFileSync(outFile, JSON.stringify(report, null, 2));
+  app.exit(report.ok ? 0 : 1);
+}
+
+async function smoke(outFile) {
+  // Starts everything a normal launch starts, with the window kept out of
+  // sight and its own throwaway settings, and reports whether the interface
+  // came up. This is what proves an installed copy is whole.
+  const report = { ok: false, platform: process.platform, packaged: app.isPackaged };
+  try {
+    const w = new BrowserWindow({ show: false, width: 460, height: 780, webPreferences: { sandbox: true, contextIsolation: true } });
+    await w.loadURL(hubUrl);
+    report.page = await w.webContents.executeJavaScript(`(async () => {
+      await new Promise((r) => setTimeout(r, 1500));
+      const state = await (await fetch('/api/state')).json();
+      await document.fonts.ready;
+      return {
+        title: document.getElementById('shut-title').textContent,
+        stillLoading: document.body.classList.contains('loading'),
+        role: state.role,
+        services: state.services.map((s) => s.id),
+        fonts: [...new Set([...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family))],
+        background: getComputedStyle(document.body).backgroundColor,
+        addressCleaned: location.search === '',
+      };
+    })()`);
+    report.qr = (await hub.qrFor('https://example.test/?k=smoke')).includes('<svg');
+    await hub.listenGuest('127.0.0.1');
+    hub.guestToken = 'smoke-token';
+    const guest = await fetch(`http://127.0.0.1:${hub.guestPort}/api/state`, { headers: { cookie: 'sauron_g=smoke-token' } });
+    report.guestDoor = { status: guest.status, role: (await guest.json()).role };
+    report.ok = report.page.title === 'The Eye is shut' && !report.page.stillLoading && report.page.role === 'owner'
+      && report.page.fonts.length >= 2 && report.qr && report.guestDoor.role === 'guest';
+  } catch (err) {
+    report.error = String((err && err.stack) || err);
+  }
+  fs.writeFileSync(outFile, JSON.stringify(report, null, 2));
+  await hub.stop().catch(() => {});
+  // Best effort: Windows keeps some of these files locked until the app has gone.
+  try { fs.rmSync(app.getPath('userData'), { recursive: true, force: true }); } catch { /* left for the system's temp cleanup */ }
   app.exit(report.ok ? 0 : 1);
 }
 
@@ -385,6 +449,7 @@ async function main() {
     },
   });
   hubUrl = (await hub.start()).url;
+  if (smokeOut) return smoke(smokeOut);
 
   try {
     tray = new Tray(iconOf('tray.png'));
@@ -415,11 +480,11 @@ async function main() {
   if (process.env.SAURON_E2E) global.sauronE2E = { hub, store, setRegion, pickRegion, picking: () => picking, region: () => region, capture };
 }
 
-if (!selftestOut && !app.requestSingleInstanceLock()) {
+if (!selftestOut && !smokeOut && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => { if (hub) showWindow(false); });
-  app.on('window-all-closed', () => { if (!tray) app.quit(); });
+  app.on('window-all-closed', () => { if (!tray && !selftestOut && !smokeOut) app.quit(); });
   app.on('before-quit', () => { quitting = true; });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();

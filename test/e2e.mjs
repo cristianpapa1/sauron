@@ -133,7 +133,7 @@ try {
     const img = nativeImage.createFromBuffer(Buffer.from(b64, 'base64'));
     const bmp = img.toBitmap();
     const i = (250 * 600 + 300) * 4;
-    const strip = await e.capture({ displayId: e.region().displayId, x: 97, y: 150, width: 3, height: 40 }, 4096);
+    const strip = await e.capture({ displayId: e.region().displayId, x: 96, y: 150, width: 3, height: 40 }, 4096);
     const sb = nativeImage.createFromBuffer(strip.jpeg).toBitmap();
     return { centre: [bmp[i + 2], bmp[i + 1], bmp[i]], strip: [sb[2], sb[1], sb[0]] };
   }, sent[1].image_url.url.split(',')[1]);
