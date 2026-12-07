@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Choose what Sauron may watch</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; font: 16px/1.4 "Segoe UI", system-ui, sans-serif; color: #efe6d2; cursor: crosshair; }
+  #veil { position: fixed; inset: 0; background: rgba(12, 9, 14, 0.5); }
+  body.has-box #veil { background: transparent; }
+  #box { position: fixed; display: none; border: 2px solid #ff8a1f; box-shadow: 0 0 0 100000px rgba(12, 9, 14, 0.5); cursor: move; }
+  body.has-box #box { display: block; }
+  .h { position: absolute; width: 12px; height: 12px; background: #ff8a1f; border: 1px solid #17141a; }
+  .h[data-h="nw"] { left: -7px; top: -7px; cursor: nwse-resize; }
+  .h[data-h="n"] { left: calc(50% - 6px); top: -7px; cursor: ns-resize; }
+  .h[data-h="ne"] { right: -7px; top: -7px; cursor: nesw-resize; }
+  .h[data-h="e"] { right: -7px; top: calc(50% - 6px); cursor: ew-resize; }
+  .h[data-h="se"] { right: -7px; bottom: -7px; cursor: nwse-resize; }
+  .h[data-h="s"] { left: calc(50% - 6px); bottom: -7px; cursor: ns-resize; }
+  .h[data-h="sw"] { left: -7px; bottom: -7px; cursor: nesw-resize; }
+  .h[data-h="w"] { left: -7px; top: calc(50% - 6px); cursor: ew-resize; }
+  #size { position: absolute; left: 0; top: -1.9em; background: #17141a; color: #ffcf70; padding: 0.1em 0.5em; border-radius: 4px; font-size: 13px; white-space: nowrap; }
+  #size.inside { top: 0.4em; left: 0.4em; }
+  #bar { position: fixed; display: flex; gap: 8px; align-items: center; background: #221d27; border: 1px solid #3a3340; border-radius: 8px; padding: 8px; cursor: default; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }
+  #hint { position: fixed; left: 50%; top: 12%; transform: translateX(-50%); background: #221d27; border: 1px solid #3a3340; border-radius: 8px; padding: 12px 18px; text-align: center; cursor: default; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); max-width: 90vw; }
+  #hint b { color: #ffcf70; font-weight: 600; }
+  body.has-box #hint { display: none; }
+  body:not(.has-box) #bar { left: 50%; top: calc(12% + 92px); transform: translateX(-50%); }
+  button { font: inherit; color: #efe6d2; background: #17141a; border: 1px solid #3a3340; border-radius: 6px; padding: 6px 14px; cursor: pointer; white-space: nowrap; }
+  button:hover { border-color: #a99e8f; }
+  button.go { background: #ff8a1f; border-color: #ff8a1f; color: #1d0f04; font-weight: 700; }
+  button.go:hover { background: #ffcf70; border-color: #ffcf70; }
+  button:focus-visible { outline: 2px solid #ffcf70; outline-offset: 2px; }
+  body:not(.has-box) #go { display: none; }
+  kbd { font: inherit; color: #a99e8f; }
+</style>
+</head>
+<body>
+  <div id="veil"></div>
+  <div id="box">
+    <div id="size"></div>
+    <div class="h" data-h="nw"></div><div class="h" data-h="n"></div><div class="h" data-h="ne"></div><div class="h" data-h="e"></div>
+    <div class="h" data-h="se"></div><div class="h" data-h="s"></div><div class="h" data-h="sw"></div><div class="h" data-h="w"></div>
+  </div>
+  <div id="hint">Drag across the part of the screen <b>Sauron may watch</b>.<br>Everything outside it stays unseen.</div>
+  <div id="bar">
+    <button id="go" class="go" type="button">Watch this area <kbd>Enter</kbd></button>
+    <button id="all" type="button">Whole screen</button>
+    <button id="no" type="button">Cancel <kbd>Esc</kbd></button>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>

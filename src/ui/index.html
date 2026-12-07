@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Sauron</title>
+<link rel="icon" href="/eye.svg">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="loading">
+
+<header class="bar">
+  <div class="brand">
+    <svg class="eye" viewBox="0 0 64 40" aria-hidden="true">
+      <defs>
+        <radialGradient id="iris" cx="50%" cy="50%" r="60%">
+          <stop offset="0" stop-color="#ffe3a1"/>
+          <stop offset=".45" stop-color="#ff8a1f"/>
+          <stop offset="1" stop-color="#8a2a06"/>
+        </radialGradient>
+      </defs>
+      <g class="eye-lids">
+        <path d="M2 20 C16 2, 48 2, 62 20 C48 38, 16 38, 2 20 Z" fill="url(#iris)"/>
+        <path class="eye-slit" d="M32 5 C36 13, 36 27, 32 35 C28 27, 28 13, 32 5 Z" fill="#120d10"/>
+      </g>
+      <path class="eye-shut" d="M3 20 C17 29, 47 29, 61 20" fill="none" stroke="#a79c8c" stroke-width="2.5" stroke-linecap="round"/>
+    </svg>
+    <span class="wordmark">Sauron</span>
+  </div>
+  <div class="bar-tools">
+    <select id="model-pick" class="owner-only quiet" aria-label="Model that answers"></select>
+    <span id="model-label" class="guest-only model-label"></span>
+    <button id="open-remote" class="owner-only quiet" type="button">Remote</button>
+    <button id="open-settings" class="owner-only quiet" type="button">Settings</button>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="stage" aria-label="What Sauron sees">
+    <div class="view" id="view">
+      <img id="frame" alt="Live view of the watched area" hidden>
+      <div class="shut" id="shut">
+        <h1 id="shut-title">The Eye is shut</h1>
+        <p id="shut-text"></p>
+        <div class="shut-actions owner-only">
+          <button id="pick-first" type="button" class="primary">Choose an area</button>
+          <button id="whole-first" type="button">Watch the whole screen</button>
+        </div>
+      </div>
+    </div>
+    <div class="caption">
+      <span id="caption-text"></span>
+      <span class="caption-tools owner-only" id="caption-tools">
+        <button id="pick" type="button" class="link">Change area</button>
+        <button id="whole" type="button" class="link">Whole screen</button>
+        <button id="pause" type="button" class="link">Pause</button>
+        <button id="close-eye" type="button" class="link">Stop watching</button>
+      </span>
+    </div>
+    <p class="guest-note owner-only" id="guest-note" hidden></p>
+  </section>
+
+  <section class="talk" aria-label="Conversation">
+    <div class="thread" id="thread" aria-live="polite"></div>
+    <p class="trouble" id="trouble" role="alert" hidden></p>
+    <form class="composer" id="composer">
+      <textarea id="question" rows="1" placeholder="Ask about what is on the screen" aria-label="Your question"></textarea>
+      <button id="send" type="submit" class="primary">Ask</button>
+    </form>
+  </section>
+</main>
+
+<dialog id="settings">
+  <form method="dialog" class="sheet">
+    <div class="sheet-head">
+      <h2>Settings</h2>
+      <button class="link" value="close">Close</button>
+    </div>
+
+    <h3>Models</h3>
+    <p class="hint">The watched area goes to the model you pick here. It goes nowhere else unless you open a Remote link.</p>
+    <ul class="models" id="model-list"></ul>
+
+    <fieldset class="add-model">
+      <legend>Add a model</legend>
+      <label>Service
+        <select id="svc"></select>
+      </label>
+      <label id="addr-row">Address
+        <input id="addr" type="url" spellcheck="false" placeholder="https://…/v1">
+      </label>
+      <label>API key
+        <input id="key" type="password" autocomplete="off" spellcheck="false">
+      </label>
+      <p class="hint" id="key-hint"></p>
+      <label>Model
+        <span class="row">
+          <input id="model-name" list="model-options" spellcheck="false" autocomplete="off">
+          <button id="find-models" type="button">Find models</button>
+        </span>
+        <datalist id="model-options"></datalist>
+      </label>
+      <p class="trouble" id="model-trouble" hidden></p>
+      <button id="save-model" type="button" class="primary">Save model</button>
+    </fieldset>
+
+    <h3>Watching</h3>
+    <label>Look again every
+      <select id="every">
+        <option value="500">half a second</option>
+        <option value="1000">second</option>
+        <option value="2000">2 seconds</option>
+        <option value="5000">5 seconds</option>
+      </select>
+    </label>
+    <label>Picture sent to the model
+      <select id="edge">
+        <option value="2576">Sharp, best for small text</option>
+        <option value="1568">Standard, cheaper</option>
+        <option value="1024">Small, for slow local models</option>
+      </select>
+    </label>
+    <label class="check"><input id="on-top" type="checkbox"> Keep Sauron above other windows</label>
+    <p class="hint" id="hotkeys"></p>
+    <p class="hint">Frames and conversations stay in memory and are gone when Sauron closes. Nothing is recorded to disk.</p>
+  </form>
+</dialog>
+
+<dialog id="remote">
+  <form method="dialog" class="sheet">
+    <div class="sheet-head">
+      <h2>Remote</h2>
+      <button class="link" value="close">Close</button>
+    </div>
+    <p class="hint">Anyone who has a link can see the watched area and the conversation. Turning a link off kills it for good; turning it on again makes a new one.</p>
+
+    <div class="door">
+      <label class="check"><input id="lan" type="checkbox"> <strong>Same network</strong></label>
+      <p class="hint">A direct link for devices on this Wi‑Fi or VPN. Nothing leaves your network.</p>
+      <div class="link-box" id="lan-box" hidden></div>
+    </div>
+
+    <div class="door">
+      <label class="check"><input id="tunnel" type="checkbox"> <strong>Anywhere</strong></label>
+      <p class="hint">A link that works from any network. It is carried by a Cloudflare tunnel, so the pictures pass through Cloudflare on the way.</p>
+      <div class="link-box" id="tunnel-box" hidden></div>
+    </div>
+
+    <label class="check"><input id="guests-ask" type="checkbox"> People with a link can ask questions too</label>
+    <p class="hint" id="guest-count"></p>
+  </form>
+</dialog>
+
+<dialog id="shot">
+  <form method="dialog" class="sheet shot-sheet">
+    <div class="sheet-head">
+      <h2>What Sauron saw</h2>
+      <button class="link" value="close">Close</button>
+    </div>
+    <img id="shot-img" alt="The picture sent with this question">
+  </form>
+</dialog>
+
+<script src="/app.js"></script>
+</body>
+</html>
