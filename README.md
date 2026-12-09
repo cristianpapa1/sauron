@@ -14,9 +14,10 @@ packaging, not rewriting.
    "Whole screen" is one click. An orange outline stays around the watched area
    for as long as it is watched.
 2. **Pick a model** under Settings. Anthropic uses the official SDK. Everything
-   else goes through the OpenAI-compatible door: OpenAI, Gemini, OpenRouter,
-   Ollama, LM Studio, or any address you type. "Find models" asks the service
-   what it offers.
+   else goes through the OpenAI-compatible door: OpenAI, Gemini, DeepSeek,
+   OpenRouter, Ollama, LM Studio, or any address you type. "Find models" asks
+   the service what it offers. The model has to accept pictures: on DeepSeek
+   that is `deepseek-flash`, not `deepseek-v4-pro`.
 3. **Ask.** Every question is sent with a fresh picture of the area, taken at
    that moment. Click "Sauron looked at 1280 × 720" on any question to see the
    exact picture the model was given.
@@ -82,10 +83,24 @@ so Windows SmartScreen will ask before running it ("More info", "Run anyway").
     src/main/main.js       window, tray, shortcuts, screen capture, area picker
     src/main/overlay.*     the snipping-style picker
     src/ui/                the interface, served to the window and to links
+    build/make-eye.py      every picture of the Eye, from build/eye/source.*
 
 The owner's window and a remote link load the same interface from two separate
 local servers. Which server a request arrived at decides what it may do, so a
 guest link cannot reach an owner action.
+
+## The Eye
+
+The Eye is one still and one five-second looping clip of fire on black, made
+with an image model and kept in `build/eye/`. `npm run icons` (Pillow and
+ffmpeg) cuts everything else from those two files: the clip the interface
+plays, the app icon, and the tray icons.
+
+In the interface the clip is laid over the page with a screen blend, so the
+black falls away. It plays only while Sauron is watching: shut or paused, the
+lids close and the clip stops; while an answer is coming, it burns faster. In
+the tray the Eye burns while Sauron watches and shows a shut lid otherwise (on
+Linux the tray picture holds still).
 
 ## Not there yet
 

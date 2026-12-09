@@ -85,6 +85,18 @@ function watching() {
   return !!(S && S.region && !S.paused);
 }
 
+// The Eye burns only while it is open, on screen and allowed to move; shut or
+// out of sight its clip is stopped. It burns faster while an answer is coming.
+const stillness = window.matchMedia('(prefers-reduced-motion: reduce)');
+function syncEyes() {
+  const open = watching() && !document.hidden && !stillness.matches;
+  for (const fire of document.querySelectorAll('.eye-fire')) {
+    fire.playbackRate = S && S.busy ? 1.9 : 1;
+    if (open && fire.offsetParent !== null) { if (fire.paused) fire.play().catch(() => {}); } else if (!fire.paused) fire.pause();
+  }
+}
+stillness.addEventListener('change', syncEyes);
+
 function renderView() {
   const owner = S.role === 'owner';
   const open = watching();
@@ -116,6 +128,7 @@ function renderView() {
     text = 'Waiting for the first look.';
   }
   $('shut-title').textContent = title;
+  syncEyes();
   $('shut-text').textContent = text;
   document.querySelector('.shut-actions').hidden = !!S.region;
 
@@ -227,6 +240,7 @@ function renderComposer() {
   send.disabled = !S.canAsk;
   $('question').placeholder = S.canAsk ? 'Ask about what is on the screen' : 'Asking is switched off for links';
   document.body.classList.toggle('eye-busy', busy);
+  syncEyes();
 }
 
 // ---------- settings
@@ -419,6 +433,7 @@ function connect() {
 // Nobody looking means nothing is captured, so let go of the stream while hidden.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (events) { events.close(); events = null; } } else { connect(); load().catch(() => {}); }
+  syncEyes();
 });
 
 // ---------- wiring

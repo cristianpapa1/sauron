@@ -34,8 +34,11 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.webm': 'video/webm',
+  '.mp4': 'video/mp4',
 };
-const STATIC = /^\/(?:index\.html|app\.js|app\.css|eye\.svg|fonts\/[a-z0-9-]+\.woff2)$/;
+const STATIC = /^\/(?:index\.html|app\.js|app\.css|eye\.(?:png|jpg|webm|mp4)|fonts\/[a-z0-9-]+\.woff2)$/;
 const MAX_HISTORY = 30;
 const MAX_SHOTS = 12;
 
@@ -436,7 +439,7 @@ class Hub {
       if (k) res.setHeader('Set-Cookie', `${cookieName}=${token}; HttpOnly; SameSite=Lax; Path=/`);
 
       const route = `${req.method} ${url.pathname}`;
-      if (req.method === 'GET' && (url.pathname === '/' || STATIC.test(url.pathname))) return this.serveFile(res, url.pathname === '/' ? '/index.html' : url.pathname);
+      if (req.method === 'GET' && (url.pathname === '/' || STATIC.test(url.pathname))) return this.serveFile(req, res, url.pathname === '/' ? '/index.html' : url.pathname);
 
       const out = await this.route(route, req, res, role, url);
       if (out === undefined) return; // the route wrote its own response
@@ -451,7 +454,7 @@ class Hub {
     }
   }
 
-  serveFile(res, name) {
+  serveFile(req, res, name) {
     const file = path.join(this.uiDir, name);
     const type = TYPES[path.extname(file)] || 'application/octet-stream';
     let body;
@@ -459,7 +462,20 @@ class Hub {
     if (name === '/index.html') {
       res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
     }
-    res.writeHead(200, { 'Content-Type': type });
+    const head = { 'Content-Type': type, 'Accept-Ranges': 'bytes' };
+    // Browsers fetch video in pieces, and some will not play it otherwise.
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (range && (range[1] || range[2])) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, body.length - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1;
+      if (start > end || start >= body.length) {
+        res.writeHead(416, { 'Content-Range': `bytes */${body.length}` });
+        return res.end();
+      }
+      res.writeHead(206, { ...head, 'Content-Range': `bytes ${start}-${end}/${body.length}`, 'Content-Length': end - start + 1 });
+      return res.end(body.subarray(start, end + 1));
+    }
+    res.writeHead(200, { ...head, 'Content-Length': body.length });
     res.end(body);
   }
 

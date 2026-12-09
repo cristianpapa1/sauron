@@ -1,7 +1,7 @@
 {
   "name": "sauron",
   "productName": "Sauron",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Watches the part of your screen you choose and lets any model answer questions about it.",
   "author": "Sauron",
@@ -11,7 +11,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "e2e": "xvfb-run -a -s \"-screen 0 1600x900x24\" node test/e2e.mjs",
-    "icons": "xvfb-run -a electron build/make-icons.js",
+    "icons": "python3 build/make-eye.py",
     "dist": "electron-builder --win nsis --x64"
   },
   "dependencies": {

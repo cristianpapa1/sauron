@@ -253,6 +253,38 @@ function iconOf(name) {
   return nativeImage.createFromPath(path.join(ASSETS, name));
 }
 
+// The tray wears the Eye: burning while Sauron watches, a shut lid otherwise.
+// tray-open.png is a strip of square frames of the fire, side by side.
+let trayTimer = null;
+let trayAt = 0;
+function trayIcons() {
+  if (!trayIcons.made) {
+    const strip = iconOf('tray-open.png');
+    const { width, height } = strip.getSize();
+    const open = [];
+    for (let x = 0; height && x + height <= width; x += height) open.push(strip.crop({ x, y: 0, width: height, height }));
+    trayIcons.made = { open, shut: iconOf('tray-shut.png') };
+  }
+  return trayIcons.made;
+}
+
+function syncTrayIcon() {
+  const { open, shut } = trayIcons();
+  const watching = !!region && !hub.paused && open.length > 0;
+  // On Linux every change of tray picture writes a file, so the Eye holds still there.
+  const burning = watching && open.length > 1 && process.platform !== 'linux';
+  if (!burning && trayTimer) { clearInterval(trayTimer); trayTimer = null; }
+  if (!watching) return tray.setImage(shut);
+  if (!burning) return tray.setImage(open[0]);
+  if (trayTimer) return;
+  tray.setImage(open[trayAt % open.length]);
+  trayTimer = setInterval(() => {
+    if (!tray || tray.isDestroyed()) return;
+    trayAt = (trayAt + 1) % open.length;
+    tray.setImage(open[trayAt]);
+  }, 150);
+}
+
 function showWindow(focusQuestion) {
   if (!win || win.isDestroyed()) createWindow();
   if (win.isMinimized()) win.restore();
@@ -298,6 +330,7 @@ function createWindow() {
 function syncShell() {
   markPaused();
   if (!tray) return;
+  syncTrayIcon();
   const guests = hub.guests();
   const state = !region ? 'not watching' : hub.paused ? 'paused' : region.whole ? 'watching the whole screen' : 'watching part of the screen';
   tray.setToolTip(`Sauron, ${state}${guests ? `, ${guests} connected through a link` : ''}`);
@@ -370,7 +403,14 @@ async function selftest(outFile) {
     const expected = clear.map((v, i) => Math.round(v * 0.5 + [12, 9, 14][i] * 0.5));
     report.veil = { clear, dimmed, expected, seeThrough: far(dimmed, expected) < 28 };
 
-    try { const t = new Tray(iconOf('tray.png')); report.tray = true; t.destroy(); } catch (err) { report.tray = String(err.message); }
+    try {
+      const icons = trayIcons();
+      const t = new Tray(icons.shut);
+      for (const frame of icons.open) t.setImage(frame);
+      report.tray = !icons.shut.isEmpty() && icons.open.length > 1 && icons.open.every((f) => !f.isEmpty());
+      report.trayFrames = icons.open.length;
+      t.destroy();
+    } catch (err) { report.tray = String(err.message); }
   } catch (err) {
     report.ok = false;
     report.error = String((err && err.stack) || err);
@@ -391,7 +431,11 @@ async function smoke(outFile) {
       await new Promise((r) => setTimeout(r, 1500));
       const state = await (await fetch('/api/state')).json();
       await document.fonts.ready;
+      // The Eye's clip has to load and decode here, or the Eye never burns.
+      const fire = document.querySelector('.eye-fire');
+      for (let i = 0; i < 50 && fire.readyState < 2 && !fire.error; i += 1) await new Promise((r) => setTimeout(r, 100));
       return {
+        eye: { width: fire.videoWidth, height: fire.videoHeight, ready: fire.readyState, file: fire.currentSrc.split('/').pop(), lidShown: getComputedStyle(document.querySelector('.eye-lid')).opacity },
         title: document.getElementById('shut-title').textContent,
         stillLoading: document.body.classList.contains('loading'),
         role: state.role,
@@ -407,7 +451,8 @@ async function smoke(outFile) {
     const guest = await fetch(`http://127.0.0.1:${hub.guestPort}/api/state`, { headers: { cookie: 'sauron_g=smoke-token' } });
     report.guestDoor = { status: guest.status, role: (await guest.json()).role };
     report.ok = report.page.title === 'The Eye is shut' && !report.page.stillLoading && report.page.role === 'owner'
-      && report.page.fonts.length >= 2 && report.qr && report.guestDoor.role === 'guest';
+      && report.page.fonts.length >= 2 && report.qr && report.guestDoor.role === 'guest'
+      && report.page.eye.width > 0 && report.page.eye.ready >= 2 && report.page.services.includes('deepseek');
   } catch (err) {
     report.error = String((err && err.stack) || err);
   }
@@ -452,7 +497,7 @@ async function main() {
   if (smokeOut) return smoke(smokeOut);
 
   try {
-    tray = new Tray(iconOf('tray.png'));
+    tray = new Tray(trayIcons().shut);
     tray.on('click', () => showWindow(false));
   } catch (err) {
     console.error('Sauron: no tray here, closing the window will quit.', err.message);

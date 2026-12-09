@@ -5,27 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>Sauron</title>
-<link rel="icon" href="/eye.svg">
+<link rel="icon" href="/eye.png">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body class="loading">
 
 <header class="bar">
   <div class="brand">
-    <svg class="eye" viewBox="0 0 64 40" aria-hidden="true">
-      <defs>
-        <radialGradient id="iris" cx="50%" cy="50%" r="60%">
-          <stop offset="0" stop-color="#ffe3a1"/>
-          <stop offset=".45" stop-color="#ff8a1f"/>
-          <stop offset="1" stop-color="#8a2a06"/>
-        </radialGradient>
-      </defs>
-      <g class="eye-lids">
-        <path d="M2 20 C16 2, 48 2, 62 20 C48 38, 16 38, 2 20 Z" fill="url(#iris)"/>
-        <path class="eye-slit" d="M32 5 C36 13, 36 27, 32 35 C28 27, 28 13, 32 5 Z" fill="#120d10"/>
-      </g>
-      <path class="eye-shut" d="M3 20 C17 29, 47 29, 61 20" fill="none" stroke="#a79c8c" stroke-width="2.5" stroke-linecap="round"/>
-    </svg>
+    <span class="eye" aria-hidden="true">
+      <video class="eye-fire" muted loop playsinline disablepictureinpicture preload="auto" poster="/eye.jpg">
+        <source src="/eye.webm" type="video/webm">
+        <source src="/eye.mp4" type="video/mp4">
+      </video>
+      <span class="eye-lid"></span>
+    </span>
     <span class="wordmark">Sauron</span>
   </div>
   <div class="bar-tools">
@@ -41,6 +34,13 @@
     <div class="view" id="view">
       <img id="frame" alt="Live view of the watched area" hidden>
       <div class="shut" id="shut">
+        <span class="eye eye-great" aria-hidden="true">
+          <video class="eye-fire" muted loop playsinline disablepictureinpicture preload="auto" poster="/eye.jpg">
+            <source src="/eye.webm" type="video/webm">
+            <source src="/eye.mp4" type="video/mp4">
+          </video>
+          <span class="eye-lid"></span>
+        </span>
         <h1 id="shut-title">The Eye is shut</h1>
         <p id="shut-text"></p>
         <div class="shut-actions owner-only">

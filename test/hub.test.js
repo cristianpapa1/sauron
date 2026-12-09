@@ -25,6 +25,11 @@ function fakeModelService() {
       }
       const json = JSON.parse(body);
       seen.push({ auth: req.headers.authorization, json });
+      // A text-only model, complaining the way such services do.
+      if (json.model === 'blind' && Array.isArray(json.messages.at(-1).content)) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ error: { message: 'Failed to deserialize the JSON body into the target type: messages[1]: unknown variant `image_url`, expected `text`' } }));
+      }
       if (json.model === 'missing') { res.writeHead(404, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: { message: 'no such model' } })); }
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       const say = (content, finish = null) => res.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: finish }] })}\n\n`);
@@ -149,6 +154,14 @@ test('pausing sends no picture, and errors from the service are told plainly', a
   await owner('/api/ask', { text: 'Again?' });
   await until(() => !hub.busy, 'the failure');
   assert.match(hub.thread.at(-1).error, /does not know the model "missing"/);
+
+  await owner('/api/providers', { service: 'custom', baseUrl: model.base, model: 'blind', activate: true });
+  await owner('/api/ask', { text: 'What is on the screen?' });
+  await until(() => !hub.busy, 'the failure');
+  assert.match(hub.thread.at(-1).error, /"blind" cannot read pictures/);
+
+  const deepseek = (await owner('/api/state')).body.services.find((s) => s.id === 'deepseek');
+  assert.deepEqual([deepseek.baseUrl, deepseek.model, deepseek.needsKey], ['https://api.deepseek.com', 'deepseek-flash', true]);
 
   await owner('/api/providers', { service: 'custom', baseUrl: 'http://127.0.0.1:9/v1', model: 'x', activate: true });
   await owner('/api/ask', { text: 'Anyone there?' });

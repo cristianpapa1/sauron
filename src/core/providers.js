@@ -2,7 +2,7 @@
 // Talking to models. Two doors cover nearly everything:
 //   anthropic  the official SDK
 //   openai     any service that speaks the OpenAI chat-completions dialect
-//              (OpenAI, Gemini, OpenRouter, Ollama, LM Studio, vLLM, ...)
+//              (OpenAI, Gemini, DeepSeek, OpenRouter, Ollama, LM Studio, vLLM, ...)
 
 const { Anthropic } = require('@anthropic-ai/sdk');
 
@@ -10,6 +10,8 @@ const SERVICES = [
   { id: 'anthropic', kind: 'anthropic', label: 'Anthropic (Claude)', baseUrl: '', model: 'claude-opus-5-5', needsKey: false },
   { id: 'openai', kind: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: '', needsKey: true },
   { id: 'gemini', kind: 'openai', label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: '', needsKey: true },
+  // deepseek-flash reads pictures; deepseek-v4-pro is text only.
+  { id: 'deepseek', kind: 'openai', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', needsKey: true },
   { id: 'openrouter', kind: 'openai', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: '', needsKey: true },
   { id: 'ollama', kind: 'openai', label: 'Ollama on this PC', baseUrl: 'http://127.0.0.1:11434/v1', model: '', needsKey: false },
   { id: 'lmstudio', kind: 'openai', label: 'LM Studio on this PC', baseUrl: 'http://127.0.0.1:1234/v1', model: '', needsKey: false },
@@ -21,6 +23,10 @@ const SERVICES = [
 const HAS_FALLBACK = new Set(['claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5']);
 
 class ProviderError extends Error {}
+
+// How services word "this model takes no pictures". Kept narrow so that a
+// complaint about a picture that is too large is not mistaken for this.
+const BLIND = /unknown variant|only supported by certain models|(?:not|n't|no|cannot|can't) support\w*[^.]{0,40}(?:image|vision|multi-?modal)|(?:image|vision|multi-?modal)[^.]{0,40}(?:not|n't) (?:supported|available|enabled)|expected[^.]{0,12}string/i;
 
 function anthropicClient(provider, key) {
   const opts = {};
@@ -129,6 +135,11 @@ async function askOpenAI({ provider, key, system, turns, image, signal, onText }
     } catch { /* not JSON, keep the text */ }
     if (res.status === 401 || res.status === 403) throw new ProviderError(`${name} rejected the key (${res.status}). Check it under Models.`);
     if (res.status === 404) throw new ProviderError(`${name} does not know the model "${provider.model}" (404). ${detail}`.trim());
+    // A text-only model handed a picture answers with a schema complaint that
+    // means nothing to the person asking; say what is actually wrong.
+    if (image && (res.status === 400 || res.status === 415 || res.status === 422) && BLIND.test(typeof detail === 'string' ? detail : JSON.stringify(detail))) {
+      throw new ProviderError(`"${provider.model}" cannot read pictures, so it cannot see the screen. Pick a model that takes images under Settings. (${name} answered ${res.status}: ${String(typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 160)})`);
+    }
     throw new ProviderError(`${name} answered ${res.status}: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`);
   }
 

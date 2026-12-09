@@ -19,6 +19,21 @@ fs.mkdirSync(shots, { recursive: true });
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sauron-e2e-'));
 const step = (name) => console.log(`ok  ${name}`);
 
+// What the Eye in the header is doing: whether its clip of fire is running,
+// and how far its lids are open (the clip-path's vertical radius).
+const eyeOf = (page) => page.evaluate(async () => {
+  const fire = document.querySelector('.brand .eye-fire');
+  const at = fire.currentTime;
+  await new Promise((r) => setTimeout(r, 700));
+  return {
+    loaded: fire.videoWidth > 0,
+    burning: !fire.paused && fire.currentTime !== at,
+    lids: getComputedStyle(fire).clipPath,
+    lid: getComputedStyle(document.querySelector('.brand .eye-lid')).opacity,
+    file: fire.currentSrc.split('/').pop(),
+  };
+});
+
 // A pretend model service that remembers what it was sent.
 const seen = [];
 const model = http.createServer((req, res) => {
@@ -42,6 +57,10 @@ try {
   const page = await app.firstWindow();
   await page.waitForSelector('#shut-title');
   assert.equal(await page.textContent('#shut-title'), 'The Eye is shut');
+  const shutEye = await eyeOf(page);
+  assert.equal(shutEye.burning, false, 'a shut Eye does not burn');
+  assert.match(shutEye.lids, /ellipse\(72% 0%/, 'its lids are closed');
+  assert.equal(shutEye.lid, '1');
   await page.screenshot({ path: path.join(shots, '01-shut.png') });
   step('opens with the Eye shut and nothing watched');
 
@@ -139,6 +158,10 @@ try {
   }, sent[1].image_url.url.split(',')[1]);
   assert.ok(near(mark.centre, [224, 0, 0]), `the model should see the red quarter, got ${mark.centre}`);
   assert.ok(near(mark.strip, [255, 138, 31]), `the mark beside the area should be ember, got ${mark.strip}`);
+  const openEye = await eyeOf(page);
+  assert.ok(openEye.loaded && openEye.burning, `the Eye burns while it watches, got ${JSON.stringify(openEye)}`);
+  assert.match(openEye.lids, /ellipse\(72% 72%/, 'its lids are open');
+  assert.equal(openEye.lid, '0');
   await page.screenshot({ path: path.join(shots, '04-answer.png') });
   step('a question reaches the model with the watched area attached, and the answer streams back');
   step('the mark around the area is visible and does not cover it');
@@ -165,6 +188,8 @@ try {
   await phone.waitForFunction(() => document.querySelectorAll('.turn.a:not(.pending)').length === 2);
   await page.waitForFunction(() => document.querySelectorAll('.turn.a:not(.pending)').length === 2);
   assert.match(await page.textContent('.turn.q:nth-of-type(3) .who'), /Through a link/);
+  const guestEye = await eyeOf(phone);
+  assert.ok(guestEye.loaded && guestEye.burning, `the guest sees the Eye burn too, got ${JSON.stringify(guestEye)}`);
   await phone.screenshot({ path: path.join(shots, '06-guest-phone.png') });
   await page.screenshot({ path: path.join(shots, '07-owner-with-guest.png') });
   step('a guest link shows the live area and the shared conversation, without the owner controls');
@@ -200,11 +225,13 @@ try {
   await page.click('#pause');
   await page.waitForFunction(() => document.getElementById('caption-text').textContent === 'Paused');
   assert.equal(await page.textContent('#shut-title'), 'The Eye is resting');
+  assert.equal((await eyeOf(page)).burning, false, 'a resting Eye does not burn');
   await page.screenshot({ path: path.join(shots, '08-paused.png') });
   await page.click('#close-eye');
   await page.waitForFunction(() => document.getElementById('shut-title').textContent === 'The Eye is shut');
   assert.equal(await app.evaluate(() => global.sauronE2E.region()), null);
   step('pause rests the Eye; stop watching shuts it');
+  step('the Eye burns while it watches, for owner and guest, and its lids close when it stops');
 } catch (err) {
   failed = err;
   for (const [i, w] of app.windows().entries()) await w.screenshot({ path: path.join(shots, `failed-${i}.png`) }).catch(() => {});
