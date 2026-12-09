@@ -1,14 +1,17 @@
 'use strict';
-// Talking to models. Two doors cover nearly everything:
+// Talking to models. Three doors cover nearly everything:
 //   anthropic  the official SDK
 //   openai     any service that speaks the OpenAI chat-completions dialect
 //              (OpenAI, Gemini, DeepSeek, OpenRouter, Ollama, LM Studio, vLLM, ...)
+//   chatgpt    OpenAI's Responses API on the person's ChatGPT plan, with the
+//              token from Sign in with ChatGPT instead of a key (see chatgpt.js)
 
 const { Anthropic } = require('@anthropic-ai/sdk');
 
 const SERVICES = [
   { id: 'anthropic', kind: 'anthropic', label: 'Anthropic (Claude)', baseUrl: '', model: 'claude-opus-5-5', needsKey: false },
   { id: 'openai', kind: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: '', needsKey: true },
+  { id: 'chatgpt', kind: 'chatgpt', label: 'ChatGPT plan (sign in, no key)', baseUrl: 'https://api.openai.com/v1', model: '', needsKey: false },
   { id: 'gemini', kind: 'openai', label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: '', needsKey: true },
   // deepseek-flash reads pictures; deepseek-v4-pro is text only.
   { id: 'deepseek', kind: 'openai', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', needsKey: true },
@@ -177,13 +180,156 @@ async function askOpenAI({ provider, key, system, turns, image, signal, onText }
   return {};
 }
 
+// ---------- the ChatGPT plan
+
+const USAGE = { text: 'Manage usage', url: 'https://chatgpt.com/settings/usage' };
+
+// What OpenAI's plan-usage errors mean, in words for the person asking. The
+// code and request id are kept at the end so a failure can still be traced.
+function explainPlan({ status, code, param, message, requestId, model, image }) {
+  const trace = ` [${[status, code, requestId].filter(Boolean).join(', ')}]`;
+  const err = (text, link) => Object.assign(new ProviderError(text + trace), link ? { link } : {});
+  switch (code) {
+    case 'subscription_sharing_usage_limit_exceeded':
+      return err('Usage limit reached. This can be the limit of your ChatGPT plan or the one you set for Sauron; ChatGPT settings show which.', USAGE);
+    case 'subscription_sharing_user_not_eligible':
+      return err('This ChatGPT account, workspace or plan may not be used from other apps, so Sauron cannot answer with it. Pick a model with an API key instead.');
+    case 'subscription_sharing_usage_unavailable':
+    case 'subscription_sharing_user_unavailable':
+      return err('OpenAI could not check your ChatGPT plan just now. Ask again in a little while.');
+    case 'subscription_sharing_unsupported_capability':
+      if (image && /image|input|content/i.test(String(param || '') + String(message || ''))) {
+        return err(`"${model}" cannot read pictures on a ChatGPT plan, so it cannot see the screen. Pick another model under Settings.`);
+      }
+      return err(`"${model}" cannot take this request on a ChatGPT plan${param ? ` (${param})` : ''}. Pick another model under Settings.`);
+    case 'subscription_sharing_invalid_user':
+      return err('OpenAI could not confirm the ChatGPT account for this request. If it keeps happening, sign out and in again under Settings.');
+    case 'subscription_sharing_route_not_supported':
+    case 'chatpass_v2_scope_not_authorized':
+    case 'chatpass_v2_invalid_authorization_context':
+      return err('OpenAI did not allow this kind of request on the ChatGPT sign-in. Sign out and in again under Settings, allowing use of your plan.');
+    default:
+  }
+  if (status === 401) return err('OpenAI did not accept the ChatGPT sign-in for this request. Check under Settings that you are signed in and that use of your plan is allowed.');
+  if (status === 403) return err(`OpenAI blocked this request${message ? `: ${message}` : '.'}`);
+  if (status === 404) return err(`This ChatGPT account has no model called "${model}".`);
+  if (status === 503) return err('Using a ChatGPT plan from Sauron is unavailable right now. Ask again in a little while.');
+  return err(`OpenAI answered with an error${message ? `: ${message}` : '.'}`);
+}
+
+// auth.accessToken(force) gives the token from Sign in with ChatGPT. Requests
+// on a plan must set store false and stream true, carry their own history,
+// and leave out the fields OpenAI lists as unsupported (so no token limits).
+async function askChatGPT({ provider, auth, system, turns, image, signal, onText }) {
+  const input = turns.map((t, i) => {
+    const last = i === turns.length - 1;
+    if (last && image) {
+      return {
+        role: 'user',
+        content: [
+          { type: 'input_text', text: t.text },
+          { type: 'input_image', image_url: `data:image/jpeg;base64,${image.toString('base64')}` },
+        ],
+      };
+    }
+    return { role: t.role, content: t.text };
+  });
+  const body = JSON.stringify({ model: provider.model, instructions: system, input, store: false, stream: true });
+  const base = trimBase(provider.baseUrl);
+
+  let res;
+  for (let attempt = 0; ; attempt += 1) {
+    const token = await auth.accessToken(attempt > 0);
+    try {
+      res = await fetch(`${base}/responses`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body, signal });
+    } catch (err) {
+      if (err.name === 'AbortError') return { stopped: true };
+      throw new ProviderError('Could not reach OpenAI. Check the connection.');
+    }
+    // A token refused once is renewed and tried a second time, no more.
+    if (res.status === 401 && attempt === 0) { await res.body?.cancel().catch(() => {}); continue; }
+    break;
+  }
+  const requestId = res.headers.get('x-request-id') || '';
+  if (!res.ok) {
+    const text = (await res.text().catch(() => '')).slice(0, 600);
+    let j = {};
+    try { j = JSON.parse(text); } catch { /* not JSON */ }
+    const e = (j && typeof j.error === 'object' && j.error) || {};
+    throw explainPlan({ status: res.status, code: e.code, param: e.param, message: e.message || (typeof j.detail === 'string' ? j.detail : ''), requestId, model: provider.model, image });
+  }
+
+  const decoder = new TextDecoder();
+  let buf = '';
+  let completed = false;
+  let servedBy = null;
+  let note = null;
+  const eat = (line) => {
+    if (!line.startsWith('data:')) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    let j;
+    try { j = JSON.parse(payload); } catch { return; }
+    if (j.type === 'response.output_text.delta' || j.type === 'response.refusal.delta') {
+      if (typeof j.delta === 'string' && j.delta) onText(j.delta);
+    } else if (j.type === 'response.completed') {
+      completed = true;
+      servedBy = (j.response && j.response.model) || null;
+    } else if (j.type === 'response.incomplete') {
+      const why = j.response && j.response.incomplete_details && j.response.incomplete_details.reason;
+      note = why === 'content_filter' ? 'OpenAI filtered this answer.' : 'The answer was cut off before it finished.';
+    } else if (j.type === 'response.failed') {
+      const e = (j.response && j.response.error) || {};
+      throw explainPlan({ code: e.code, param: e.param, message: e.message, requestId, model: provider.model, image });
+    } else if (j.type === 'error') {
+      const e = j.error || j;
+      throw explainPlan({ code: e.code, param: e.param, message: e.message, requestId, model: provider.model, image });
+    }
+  };
+  try {
+    for await (const chunk of res.body) {
+      buf += decoder.decode(chunk, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        eat(buf.slice(0, nl).trim());
+        buf = buf.slice(nl + 1);
+      }
+    }
+    eat(buf.trim());
+  } catch (err) {
+    if (err instanceof ProviderError) throw err;
+    if (err.name === 'AbortError') return { stopped: true };
+    throw new ProviderError('The connection to OpenAI dropped mid-answer.');
+  }
+  if (note) return { note };
+  // Only response.completed means the answer is whole.
+  if (!completed) throw new ProviderError('The answer stopped before OpenAI said it was complete.');
+  return servedBy ? { servedBy } : {};
+}
+
 // turns: [{ role: 'user' | 'assistant', text }], ending with the question being
 // asked now. image: a JPEG Buffer of the watched area at this moment, or null.
 function ask(args) {
-  return args.provider.kind === 'anthropic' ? askAnthropic(args) : askOpenAI(args);
+  if (args.provider.kind === 'anthropic') return askAnthropic(args);
+  if (args.provider.kind === 'chatgpt') return askChatGPT(args);
+  return askOpenAI(args);
 }
 
-async function listModels(provider, key) {
+async function listModels(provider, key, auth) {
+  if (provider.kind === 'chatgpt') {
+    // The models this ChatGPT account may use, in the order OpenAI lists them.
+    let res;
+    try {
+      res = await fetch(`${trimBase(provider.baseUrl)}/models`, { headers: { authorization: `Bearer ${await auth.accessToken()}` }, signal: AbortSignal.timeout(15000) });
+    } catch (err) {
+      if (err.plain) throw new ProviderError(err.message);
+      throw new ProviderError('Could not reach OpenAI to ask which models your plan offers.');
+    }
+    if (!res.ok) throw new ProviderError(`OpenAI answered ${res.status} when asked which models your plan offers.`);
+    const j = await res.json().catch(() => ({}));
+    const list = Array.isArray(j.models) ? j.models : Array.isArray(j.data) ? j.data : [];
+    return list.filter((m) => !m.visibility || m.visibility === 'list').map((m) => String(m.slug || m.id || '')).filter(Boolean);
+  }
   if (provider.kind === 'anthropic') {
     try {
       const ids = [];

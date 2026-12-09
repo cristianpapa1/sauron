@@ -47,6 +47,7 @@
           <button id="pick-first" type="button" class="primary">Choose an area</button>
           <button id="whole-first" type="button">Watch the whole screen</button>
         </div>
+        <label class="fresh owner-only" id="fresh-row"><input id="fresh" type="checkbox"> Start with a new conversation</label>
       </div>
     </div>
     <div class="caption">
@@ -68,6 +69,11 @@
       <textarea id="question" rows="1" placeholder="Ask about what is on the screen" aria-label="Your question"></textarea>
       <button id="send" type="submit" class="primary">Ask</button>
     </form>
+    <p class="plan-note owner-only" id="plan-note" hidden>
+      <img src="/chatgpt-logo-white.svg" alt="" width="16" height="16">
+      <span>Using ChatGPT plan</span>
+      <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noopener noreferrer">Manage usage</a>
+    </p>
   </section>
 </main>
 
@@ -90,11 +96,24 @@
       <label id="addr-row">Address
         <input id="addr" type="url" spellcheck="false" placeholder="https://…/v1">
       </label>
-      <label>API key
+      <div id="chatgpt-box" class="chatgpt-box" hidden>
+        <p class="hint" id="chatgpt-text"></p>
+        <button id="chatgpt-go" type="button" class="chatgpt" data-oai-siwc-button>
+          <img src="/chatgpt-logo.svg" alt="" width="20" height="20">
+          <span>Continue with ChatGPT</span>
+        </button>
+        <p class="chatgpt-links">
+          <button id="chatgpt-other" type="button" class="link">Use a different ChatGPT account</button>
+          <button id="chatgpt-cancel" type="button" class="link">Cancel</button>
+          <button id="chatgpt-out" type="button" class="link">Sign out</button>
+        </p>
+        <p class="trouble" id="chatgpt-trouble" hidden></p>
+      </div>
+      <label id="key-row">API key
         <input id="key" type="password" autocomplete="off" spellcheck="false">
       </label>
       <p class="hint" id="key-hint"></p>
-      <label>Model
+      <label id="model-row">Model
         <span class="row">
           <input id="model-name" list="model-options" spellcheck="false" autocomplete="off">
           <button id="find-models" type="button">Find models</button>
@@ -149,6 +168,15 @@
 
     <label class="check"><input id="guests-ask" type="checkbox"> People with a link can ask questions too</label>
     <p class="hint" id="guest-count"></p>
+  </form>
+</dialog>
+
+<dialog id="plan-welcome">
+  <form method="dialog" class="sheet welcome">
+    <img src="/chatgpt-logo-white.svg" alt="" width="40" height="40">
+    <h2>You're using your ChatGPT plan</h2>
+    <p>Questions you ask in Sauron with a ChatGPT model now use the usage included in your ChatGPT plan. You can review it, and limit how much Sauron may use, in ChatGPT settings.</p>
+    <button class="primary" value="ok">Got it</button>
   </form>
 </dialog>
 

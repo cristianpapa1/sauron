@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const QRCode = require('qrcode');
 const providers = require('./providers');
 const { Tunnel } = require('./tunnel');
+const { ChatGPT } = require('./chatgpt');
 
 const SYSTEM_PROMPT = `You are looking at a live view of part of someone's screen and answering their questions about it.
 
@@ -38,7 +39,7 @@ const TYPES = {
   '.webm': 'video/webm',
   '.mp4': 'video/mp4',
 };
-const STATIC = /^\/(?:index\.html|app\.js|app\.css|eye\.(?:png|jpg|webm|mp4)|fonts\/[a-z0-9-]+\.woff2)$/;
+const STATIC = /^\/(?:index\.html|app\.js|app\.css|eye\.(?:png|jpg|webm|mp4)|chatgpt-logo(?:-white)?\.svg|fonts\/[a-z0-9-]+\.woff2)$/;
 const MAX_HISTORY = 30;
 const MAX_SHOTS = 12;
 
@@ -80,6 +81,13 @@ function readJson(req) {
   });
 }
 
+// A request that starts watching may say `{ "fresh": true | false }` to start
+// a new conversation or keep the current one, whatever the saved setting is.
+async function freshOf(req) {
+  const body = await readJson(req);
+  return typeof body.fresh === 'boolean' ? body.fresh : null;
+}
+
 // Addresses other devices could use to reach this one, best guess first.
 function addresses() {
   const found = [];
@@ -95,7 +103,7 @@ function addresses() {
 }
 
 class Hub {
-  constructor({ store, capture, native = {}, uiDir, binDir, guestPort = 47700, askImpl, listImpl }) {
+  constructor({ store, capture, native = {}, uiDir, binDir, guestPort = 47700, askImpl, listImpl, openai }) {
     this.store = store;
     this.capture = capture;
     this.native = native;
@@ -112,6 +120,15 @@ class Hub {
     this.guestPort = guestPort;
     this.remote = { lan: false, tunnel: false };
     this.tunnel = new Tunnel(binDir, () => this.changed());
+    // Sign in with ChatGPT. `openai` swaps OpenAI's addresses for pretend ones in tests.
+    this.chatgpt = new ChatGPT({
+      store,
+      endpoints: openai,
+      openBrowser: native.openExternal,
+      onChange: () => this.changed(),
+      onDone: () => this.native.showWindow?.(),
+    });
+    this.freshNext = null; // a one-off answer to "new conversation?" for the next start
 
     this.clients = new Set(); // open event streams: { res, role }
     this.thread = [];
@@ -143,6 +160,7 @@ class Hub {
     this.timer = null;
     if (this.busy) this.busy.abort.abort();
     this.tunnel.stop();
+    this.chatgpt.dispose();
     for (const c of this.clients) c.res.end();
     this.clients.clear();
     await this.closeGuest();
@@ -267,9 +285,28 @@ class Hub {
       activeProviderId: d.activeProviderId,
       services: providers.SERVICES,
       remote: await this.remoteInfo(),
-      settings: { capture: d.capture, guestsCanAsk: !!d.guestsCanAsk, keepOnTop: !!d.keepOnTop },
+      settings: { capture: d.capture, guestsCanAsk: !!d.guestsCanAsk, keepOnTop: !!d.keepOnTop, freshOnStart: !!d.freshOnStart },
+      chatgpt: this.chatgpt.info(),
       hotkeys: this.native.hotkeys || null,
     };
+  }
+
+  // ---------- the conversation
+
+  clearThread() {
+    if (this.busy) this.busy.abort.abort();
+    this.thread = [];
+    this.shots.clear();
+    this.changed();
+  }
+
+  // The shell calls this when watching begins (from nothing watched to an
+  // area). Whether the conversation starts over is the owner's setting, unless
+  // the request that started the watching said otherwise for this once.
+  watchingStarted() {
+    const fresh = this.freshNext ?? !!this.store.data.freshOnStart;
+    this.freshNext = null;
+    if (fresh && this.thread.length) this.clearThread();
   }
 
   // ---------- asking
@@ -289,6 +326,7 @@ class Hub {
 
     const abort = new AbortController();
     const reply = { id: newId(), role: 'assistant', text: '', ts: Date.now(), model: provider.model, service: provider.name, pending: true };
+    if (provider.kind === 'chatgpt') reply.plan = true;
     this.busy = { id: reply.id, abort };
 
     let shot = null;
@@ -324,9 +362,11 @@ class Hub {
       pending = '';
     };
     try {
+      const plan = provider.kind === 'chatgpt';
       const out = await this.askImpl({
-        provider,
-        key: this.store.openKey(provider),
+        provider: plan ? { ...provider, baseUrl: this.chatgpt.endpoints.api } : provider,
+        key: plan ? '' : this.store.openKey(provider),
+        auth: plan ? this.chatgpt : null,
         system: SYSTEM_PROMPT,
         turns,
         image: image || null,
@@ -342,13 +382,14 @@ class Hub {
       if (out && out.servedBy && out.servedBy !== provider.model) reply.model = out.servedBy;
       if (!reply.text && !reply.note) reply.note = 'The model sent back an empty answer.';
     } catch (err) {
-      reply.error = err instanceof providers.ProviderError ? err.message : `Something went wrong while asking: ${err.message}`;
+      reply.error = err instanceof providers.ProviderError || err.plain ? err.message : `Something went wrong while asking: ${err.message}`;
+      if (err.link) reply.link = err.link;
     } finally {
       clearTimeout(flush);
       push();
       reply.pending = false;
       this.busy = null;
-      this.send('done', { id: reply.id, note: reply.note || null, error: reply.error || null, model: reply.model });
+      this.send('done', { id: reply.id, note: reply.note || null, error: reply.error || null, link: reply.link || null, model: reply.model });
     }
   }
 
@@ -532,24 +573,25 @@ class Hub {
 
       case 'POST /api/thread/clear': {
         mustOwn();
-        if (this.busy) this.busy.abort.abort();
-        this.thread = [];
-        this.shots.clear();
-        this.changed();
+        this.clearThread();
         return { ok: true };
       }
 
       case 'POST /api/region/pick': {
         mustOwn();
         if (!this.native.pickRegion) throw new HttpError(501, 'Choosing an area needs the desktop app.');
-        this.native.pickRegion(); // returns once the person has drawn or cancelled; the UI hears through events
+        this.freshNext = await freshOf(req);
+        // Ends once the person has drawn or cancelled; the UI hears through events.
+        // A cancelled pick must not leave its "new conversation?" answer behind.
+        Promise.resolve(this.native.pickRegion()).finally(() => { this.freshNext = null; });
         return { ok: true };
       }
 
       case 'POST /api/region/whole': {
         mustOwn();
         if (!this.native.wholeScreen) throw new HttpError(501, 'Choosing an area needs the desktop app.');
-        await this.native.wholeScreen();
+        this.freshNext = await freshOf(req);
+        try { await this.native.wholeScreen(); } finally { this.freshNext = null; }
         return { ok: true };
       }
 
@@ -573,6 +615,7 @@ class Hub {
         const model = String(b.model || '').trim();
         const baseUrl = String(b.baseUrl ?? service.baseUrl ?? '').trim();
         if (!model) throw new HttpError(400, 'Say which model to use.');
+        if (service.kind === 'chatgpt' && !this.chatgpt.info().planUse) throw new HttpError(409, 'Sign in with ChatGPT first.');
         if (service.kind === 'openai' && !/^https?:\/\//i.test(baseUrl)) throw new HttpError(400, 'The address should start with http:// or https://');
         const existing = b.id ? d.providers.find((p) => p.id === b.id) : null;
         const entry = existing || { id: newId() };
@@ -612,11 +655,40 @@ class Hub {
         const service = providers.SERVICES.find((s) => s.id === b.service) || providers.SERVICES.find((s) => s.id === 'custom');
         const probe = { kind: service.kind, baseUrl: String(b.baseUrl ?? service.baseUrl ?? '').trim(), model: '' };
         const key = (typeof b.key === 'string' && b.key.trim()) || (saved ? this.store.openKey(saved) : '');
+        if (service.kind === 'chatgpt') probe.baseUrl = this.chatgpt.endpoints.api;
         try {
-          return { models: await this.listImpl(probe, key) };
+          return { models: await this.listImpl(probe, key, this.chatgpt) };
         } catch (err) {
           throw new HttpError(502, err.message);
         }
+      }
+
+      case 'POST /api/chatgpt/signin': {
+        mustOwn();
+        const b = await readJson(req);
+        try {
+          await this.chatgpt.signIn({ another: !!b.another, consent: !!b.consent });
+        } catch (err) {
+          throw new HttpError(err.plain ? 409 : 500, err.message);
+        }
+        return { ok: true };
+      }
+
+      case 'POST /api/chatgpt/cancel': {
+        mustOwn();
+        this.chatgpt.cancel();
+        return { ok: true };
+      }
+
+      case 'POST /api/chatgpt/signout': {
+        mustOwn();
+        return this.chatgpt.signOut();
+      }
+
+      case 'POST /api/chatgpt/welcomed': {
+        mustOwn();
+        this.chatgpt.welcomed();
+        return { ok: true };
       }
 
       case 'POST /api/remote': {
@@ -635,6 +707,7 @@ class Hub {
           this.loop();
         }
         if (typeof b.guestsCanAsk === 'boolean') d.guestsCanAsk = b.guestsCanAsk;
+        if (typeof b.freshOnStart === 'boolean') d.freshOnStart = b.freshOnStart;
         if (typeof b.keepOnTop === 'boolean') { d.keepOnTop = b.keepOnTop; this.native.setKeepOnTop?.(b.keepOnTop); }
         this.store.save();
         this.changed();

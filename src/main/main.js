@@ -50,9 +50,11 @@ function regionInfo() {
 }
 
 function setRegion(next) {
+  const starting = !region && !!next;
   region = next;
   store.set({ region });
   if (next && hub.paused) hub.paused = false;
+  if (starting) hub.watchingStarted(); // a new conversation, if that is the owner's choice
   hub.dropFrame();
   showFrame();
   hub.changed();
@@ -452,7 +454,7 @@ async function smoke(outFile) {
     report.guestDoor = { status: guest.status, role: (await guest.json()).role };
     report.ok = report.page.title === 'The Eye is shut' && !report.page.stillLoading && report.page.role === 'owner'
       && report.page.fonts.length >= 2 && report.qr && report.guestDoor.role === 'guest'
-      && report.page.eye.width > 0 && report.page.eye.ready >= 2 && report.page.services.includes('deepseek');
+      && report.page.eye.width > 0 && report.page.eye.ready >= 2 && report.page.services.includes('deepseek') && report.page.services.includes('chatgpt');
   } catch (err) {
     report.error = String((err && err.stack) || err);
   }
@@ -480,8 +482,15 @@ async function main() {
     capture: () => capture(),
     uiDir: path.join(__dirname, '..', 'ui'),
     binDir: path.join(app.getPath('userData'), 'bin'),
+    // The end-to-end test stands in for OpenAI and for the browser.
+    openai: process.env.SAURON_E2E && process.env.SAURON_E2E_OPENAI ? JSON.parse(process.env.SAURON_E2E_OPENAI) : undefined,
     native: {
       hotkeys: HOTKEYS,
+      openExternal: (url) => {
+        if (process.env.SAURON_E2E) { global.sauronE2E.browsed = url; return Promise.resolve(); }
+        return shell.openExternal(url);
+      },
+      showWindow: () => showWindow(false),
       regionInfo,
       pickRegion: () => pickRegion().catch((err) => console.error('Sauron picker:', err)),
       wholeScreen: () => {

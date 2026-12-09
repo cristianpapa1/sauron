@@ -12,6 +12,9 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const { fakeOpenAI } = createRequire(import.meta.url)('./fake-openai.js');
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = path.join(root, '.e2e');
@@ -51,7 +54,10 @@ const model = http.createServer((req, res) => {
 await new Promise((r) => model.listen(0, '127.0.0.1', r));
 const modelBase = `http://127.0.0.1:${model.address().port}/v1`;
 
-const app = await electron.launch({ args: ['.'], cwd: root, env: { ...process.env, SAURON_USERDATA: userData, SAURON_E2E: '1' } });
+// A pretend OpenAI, so Sign in with ChatGPT can be driven without a real account.
+const openai = await fakeOpenAI();
+
+const app = await electron.launch({ args: ['.'], cwd: root, env: { ...process.env, SAURON_USERDATA: userData, SAURON_E2E: '1', SAURON_E2E_OPENAI: JSON.stringify(openai.endpoints) } });
 let failed = null;
 try {
   const page = await app.firstWindow();
@@ -222,6 +228,47 @@ try {
   await browser.close();
   step('turning the link off closes the guest door');
 
+  // Sign in with ChatGPT from Settings. The test plays the browser: it takes the
+  // address Sauron opened and comes back the way OpenAI's page would.
+  await page.click('#open-settings');
+  await page.selectOption('#svc', 'chatgpt');
+  assert.equal(await page.isVisible('#key'), false, 'no key is asked for');
+  assert.equal(await page.isVisible('#addr'), false);
+  assert.equal(await page.isVisible('#save-model'), false, 'nothing to save before signing in');
+  assert.equal((await page.textContent('#chatgpt-go')).trim(), 'Continue with ChatGPT');
+  await page.screenshot({ path: path.join(shots, '09-chatgpt-signed-out.png') });
+  await page.click('#chatgpt-go');
+  await page.waitForFunction(() => /Finish signing in/.test(document.getElementById('chatgpt-text').textContent));
+  const opened = await app.evaluate(() => global.sauronE2E.browsed);
+  assert.match(opened, /client_id=dynamic_agent_client/);
+  assert.equal((await fetch(openai.approve(opened))).status, 200);
+  await page.waitForSelector('#plan-welcome[open]');
+  assert.equal(await page.textContent('#plan-welcome h2'), "You're using your ChatGPT plan");
+  await page.screenshot({ path: path.join(shots, '10-chatgpt-welcome.png') });
+  await page.click('#plan-welcome button');
+  await page.waitForFunction(() => /Signed in as ana@example\.test/.test(document.getElementById('chatgpt-text').textContent));
+  await page.waitForFunction(() => [...document.querySelectorAll('#model-options option')].some((o) => o.value === 'gpt-plan-vision'), null, { timeout: 5000 });
+  await page.fill('#model-name', 'gpt-plan-vision');
+  await page.click('#save-model');
+  await page.waitForFunction(() => [...document.querySelectorAll('#model-list li')].some((li) => /gpt-plan-vision/.test(li.textContent)));
+  await page.screenshot({ path: path.join(shots, '11-chatgpt-signed-in.png') });
+  await page.click('#settings .sheet-head button');
+  assert.equal(await page.isVisible('#plan-welcome'), false, 'the notice does not come back');
+  assert.match(await page.textContent('#plan-note'), /Using ChatGPT plan\s+Manage usage/);
+  assert.equal(await page.getAttribute('#plan-note a', 'href'), 'https://chatgpt.com/settings/usage');
+  const before = await page.locator('.turn.a:not(.pending)').count();
+  await page.fill('#question', 'And on my plan?');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction((n) => document.querySelectorAll('.turn.a:not(.pending)').length === n + 1, before);
+  assert.equal(await page.textContent('.turn.a:last-of-type .body'), 'Plan says hi.');
+  const onPlan = openai.responses.at(-1);
+  assert.match(onPlan.auth, /^Bearer at-/);
+  assert.equal(onPlan.json.input.at(-1).content[1].type, 'input_image', 'the watched area goes along');
+  await page.screenshot({ path: path.join(shots, '12-chatgpt-answer.png') });
+  const kept = fs.readFileSync(path.join(userData, 'settings.json'), 'utf8');
+  assert.ok(!/at-\d|rt-\d/.test(kept), 'the sign-in tokens are stored sealed');
+  step('Sign in with ChatGPT from Settings, and a question is answered on the plan with the screen attached');
+
   await page.click('#pause');
   await page.waitForFunction(() => document.getElementById('caption-text').textContent === 'Paused');
   assert.equal(await page.textContent('#shut-title'), 'The Eye is resting');
@@ -231,6 +278,22 @@ try {
   await page.waitForFunction(() => document.getElementById('shut-title').textContent === 'The Eye is shut');
   assert.equal(await app.evaluate(() => global.sauronE2E.region()), null);
   step('pause rests the Eye; stop watching shuts it');
+
+  // Starting to watch again, with and without a new conversation.
+  assert.ok(await page.locator('.turn').count() > 0);
+  assert.equal(await page.isChecked('#fresh'), false);
+  await page.click('#whole-first');
+  await page.waitForFunction(() => /Watching all of/.test(document.getElementById('caption-text').textContent));
+  assert.ok(await page.locator('.turn').count() > 0, 'the conversation is kept unless asked otherwise');
+  await page.click('#close-eye');
+  await page.waitForSelector('#fresh-row:not([hidden])');
+  await page.check('#fresh');
+  await page.screenshot({ path: path.join(shots, '13-new-conversation.png') });
+  await page.click('#whole-first');
+  await page.waitForFunction(() => document.querySelectorAll('.turn').length === 0);
+  await page.click('#close-eye');
+  await page.waitForFunction(() => document.getElementById('shut-title').textContent === 'The Eye is shut');
+  step('watching starts with the conversation kept, or with a new one when that is ticked');
   step('the Eye burns while it watches, for owner and guest, and its lids close when it stops');
 } catch (err) {
   failed = err;
@@ -238,6 +301,7 @@ try {
 } finally {
   await app.evaluate(({ app: a }) => a.exit(0)).catch(() => {});
   model.close();
+  openai.server.close();
   fs.rmSync(userData, { recursive: true, force: true });
 }
 if (failed) { console.error(failed); process.exit(1); }

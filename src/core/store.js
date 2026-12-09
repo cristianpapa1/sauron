@@ -12,6 +12,7 @@ const DEFAULTS = {
   region: null,
   guestsCanAsk: true,
   keepOnTop: false,
+  freshOnStart: false, // start a new conversation each time watching starts
 };
 
 // A codec turns an API key into what is written to disk and back.

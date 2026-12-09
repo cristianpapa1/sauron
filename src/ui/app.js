@@ -131,6 +131,8 @@ function renderView() {
   syncEyes();
   $('shut-text').textContent = text;
   document.querySelector('.shut-actions').hidden = !!S.region;
+  $('fresh-row').hidden = !owner || !!S.region;
+  if (owner) $('fresh').checked = !!S.settings.freshOnStart;
 
   let caption = '';
   if (S.region && S.paused) caption = 'Paused';
@@ -189,6 +191,16 @@ function turnNode(m) {
       p.textContent = m[kind];
       el.append(p);
     }
+  }
+  // Some failures come with the one thing to do about them, e.g. "Manage usage".
+  if (m.link && /^https:\/\//.test(m.link.url)) {
+    const a = document.createElement('a');
+    a.className = 'action';
+    a.href = m.link.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = m.link.text;
+    el.append(a);
   }
   return el;
 }
@@ -303,7 +315,7 @@ function currentService() {
 
 function serviceChanged() {
   const s = currentService();
-  $('addr-row').hidden = s.kind === 'anthropic';
+  $('addr-row').hidden = s.kind !== 'openai';
   $('addr').value = s.baseUrl;
   $('model-name').value = s.model;
   $('model-options').textContent = '';
@@ -314,6 +326,53 @@ function serviceChanged() {
       : s.id === 'custom' ? 'Leave the key empty if the service needs none. A key is stored on this PC, locked to your user account.'
         : 'No key needed for a model running on this PC.';
   trouble('', 'model-trouble');
+  renderChatGPT();
+}
+
+// ---------- the ChatGPT plan
+
+async function findModels() {
+  const b = $('find-models');
+  b.disabled = true;
+  const out = await act(() => api('/api/providers/models', modelForm()), 'model-trouble');
+  b.disabled = false;
+  if (!out) return;
+  const list = $('model-options');
+  list.textContent = '';
+  for (const id of out.models) list.append(new Option(id, id));
+  if (!out.models.length) trouble('The service listed no models.', 'model-trouble');
+  else { trouble('', 'model-trouble'); $('model-name').focus(); if (!$('model-name').value) $('model-name').placeholder = `${out.models.length} found, type to search`; }
+}
+
+let planModelsFor = null; // the account whose models were last fetched
+function renderChatGPT() {
+  const c = S && S.chatgpt;
+  if (!c || !services.length) return;
+  const on = currentService().kind === 'chatgpt';
+  const ready = c.status === 'in' && c.planUse;
+  $('chatgpt-box').hidden = !on;
+  $('key-row').hidden = on;
+  $('key-hint').hidden = on;
+  $('model-row').hidden = on && !ready;
+  $('save-model').hidden = on && !ready;
+
+  const who = c.email || 'your ChatGPT account';
+  $('chatgpt-text').textContent = c.status === 'waiting' ? 'Finish signing in in your browser. Sauron is waiting for it.'
+    : ready ? `Signed in as ${who}. A model saved here answers with the usage included in your ChatGPT plan, with no API key.`
+      : c.status === 'in' ? `Signed in as ${who}, but use of your ChatGPT plan has not been allowed yet.`
+        : `Use your ChatGPT plan: questions are answered with the usage included in your plan, with no API key.${c.known && c.email ? ` Continues as ${c.email}.` : ''}`;
+  $('chatgpt-go').hidden = c.status === 'waiting' || ready;
+  $('chatgpt-other').hidden = c.status === 'waiting' || !c.known;
+  $('chatgpt-cancel').hidden = c.status !== 'waiting';
+  $('chatgpt-out').hidden = c.status !== 'in';
+  trouble(c.error || c.notice || '', 'chatgpt-trouble');
+
+  // Signed in: offer this account's models without another click.
+  if (on && ready && planModelsFor !== c.email) { planModelsFor = c.email; findModels(); }
+  if (!ready) planModelsFor = null;
+
+  const welcome = $('plan-welcome');
+  if (c.welcome && !welcome.open) welcome.showModal();
 }
 
 function modelForm() {
@@ -386,7 +445,13 @@ function render() {
   $('model-label').textContent = S.model ? S.model.model : '';
   renderView();
   renderComposer();
-  if (S.role === 'owner') { renderModels(); renderRemote(); }
+  if (S.role === 'owner') {
+    renderModels();
+    renderRemote();
+    renderChatGPT();
+    const active = S.providers.find((p) => p.id === S.activeProviderId);
+    $('plan-note').hidden = !(active && active.kind === 'chatgpt');
+  }
 }
 
 async function load() {
@@ -421,7 +486,7 @@ function connect() {
     const d = JSON.parse(e.data);
     const m = S.thread.find((x) => x.id === d.id);
     S.busy = null;
-    if (m) { m.pending = false; m.note = d.note; m.error = d.error; if (d.model) m.model = d.model; upsertTurn(m); }
+    if (m) { m.pending = false; m.note = d.note; m.error = d.error; m.link = d.link; if (d.model) m.model = d.model; upsertTurn(m); }
     renderComposer();
   });
   events.onerror = () => {
@@ -476,18 +541,13 @@ function wire() {
   $('model-pick').onchange = (e) => { if (e.target.value) act(() => api('/api/providers/active', { id: e.target.value })); else $('settings').showModal(); };
 
   $('svc').onchange = serviceChanged;
-  $('find-models').onclick = async () => {
-    const b = $('find-models');
-    b.disabled = true;
-    const out = await act(() => api('/api/providers/models', modelForm()), 'model-trouble');
-    b.disabled = false;
-    if (!out) return;
-    const list = $('model-options');
-    list.textContent = '';
-    for (const id of out.models) list.append(new Option(id, id));
-    if (!out.models.length) trouble('The service listed no models.', 'model-trouble');
-    else { trouble('', 'model-trouble'); $('model-name').focus(); if (!$('model-name').value) $('model-name').placeholder = `${out.models.length} found, type to search`; }
-  };
+  $('find-models').onclick = findModels;
+  $('chatgpt-go').onclick = () => act(() => api('/api/chatgpt/signin', { consent: S.chatgpt.status === 'in' && !S.chatgpt.planUse }), 'chatgpt-trouble');
+  $('chatgpt-other').onclick = () => act(() => api('/api/chatgpt/signin', { another: true }), 'chatgpt-trouble');
+  $('chatgpt-cancel').onclick = () => act(() => api('/api/chatgpt/cancel', {}), 'chatgpt-trouble');
+  $('chatgpt-out').onclick = () => act(() => api('/api/chatgpt/signout', {}), 'chatgpt-trouble');
+  $('plan-welcome').addEventListener('close', () => act(() => api('/api/chatgpt/welcomed', {})));
+  $('fresh').onchange = () => act(() => api('/api/settings', { freshOnStart: $('fresh').checked }));
   $('save-model').onclick = async () => {
     const ok = await act(() => api('/api/providers', modelForm()), 'model-trouble');
     if (ok) { $('key').value = ''; }

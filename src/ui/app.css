@@ -172,6 +172,8 @@ body.eye-closed .view { --mark: var(--dust); }
 .shut h1 { font: 400 var(--step-2)/1.15 var(--display); margin: 0 0 0.5rem; color: var(--bone); }
 .shut p { margin: 0 0 1rem; color: var(--dust); }
 .shut-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
+.fresh { display: inline-flex; align-items: center; gap: 0.45rem; margin-top: 0.85rem; font-size: var(--step--1); color: var(--dust); cursor: pointer; }
+.fresh:hover { color: var(--bone); }
 
 .caption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1rem; padding-top: 0.45rem; font-size: var(--step--1); color: var(--dust); }
 .caption-tools { display: flex; flex-wrap: wrap; gap: 0.15rem 0.9rem; }
@@ -211,6 +213,11 @@ body.eye-closed .view { --mark: var(--dust); }
 .composer textarea { flex: 1; resize: none; max-height: 9rem; line-height: 1.4; background: var(--ash); }
 .composer textarea::placeholder { color: var(--dust); }
 .composer button { min-width: 4.2rem; padding-block: 0.45rem; }
+.plan-note { flex: none; display: flex; align-items: center; gap: 0.4rem; margin: -0.35rem 0 0; padding: 0 0.9rem calc(0.6rem + env(safe-area-inset-bottom, 0px)); font-size: var(--step--1); color: var(--dust); }
+.plan-note a { color: var(--bone); text-underline-offset: 3px; margin-left: 0.35rem; }
+.talk:has(.plan-note:not([hidden])) .composer { padding-bottom: 0.6rem; }
+.turn a.action { display: inline-block; margin-top: 0.35rem; padding: 0.3rem 0.8rem; border-radius: 6px; background: var(--bone); color: #17141a; font-weight: 700; text-decoration: none; font-size: var(--step--1); }
+.turn a.action:hover { background: #fff; }
 
 /* ---------- sheets */
 
@@ -230,6 +237,14 @@ dialog::backdrop { background: rgba(8, 6, 10, 0.72); }
 fieldset.add-model { border: 1px solid var(--cinder); border-radius: 8px; padding: 0.75rem 0.9rem 0.9rem; margin: 0.4rem 0 0; display: flex; flex-direction: column; gap: 0.55rem; min-width: 0; }
 fieldset.add-model legend { padding: 0 0.4rem; color: var(--dust); font-size: var(--step--1); }
 fieldset.add-model > button { align-self: flex-start; }
+/* OpenAI's own button: white, its logo, its label. Not restyled to match Sauron. */
+.chatgpt-box { display: flex; flex-direction: column; align-items: flex-start; gap: 0.55rem; }
+button.chatgpt { display: inline-flex; align-items: center; gap: 0.55rem; background: #fff; border-color: #fff; color: #0d0d0d; font: 500 1rem/1 system-ui, "Segoe UI", sans-serif; padding: 0.6rem 1rem; border-radius: 999px; }
+button.chatgpt:hover { background: #ececec; border-color: #ececec; }
+.chatgpt-links { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; margin: 0; font-size: var(--step--1); }
+.welcome { align-items: center; text-align: center; padding-top: 1.6rem; gap: 0.8rem; }
+.welcome p { margin: 0; color: var(--dust); max-width: 44ch; }
+.welcome button { min-width: 8rem; padding-block: 0.5rem; }
 .models { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
 .models li { display: flex; align-items: center; gap: 0.6rem; }
 .models li label { flex: 1; flex-direction: row; align-items: center; gap: 0.5rem; font-size: var(--step-0); color: var(--bone); min-width: 0; }
